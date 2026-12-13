@@ -72,9 +72,9 @@
   <p id="result" role="status" hidden></p>
   <div id="empty" hidden><strong>暂无 API 会话记录</strong><span>四个 API 站点的请求成功返回且匹配本机会话后，会显示在这里。</span></div>
   <div class="table" id="table" hidden>
-    <table><thead><tr><th>API 站点</th><th>会话</th><th>历史轮数</th><th>最近状态</th><th>最近响应</th><th aria-label="操作"></th></tr></thead><tbody id="rows"></tbody></table>
+    <table><thead><tr><th>API 站点</th><th>会话</th><th>本站成功请求数</th><th>最近状态</th><th>最近响应</th><th aria-label="操作"></th></tr></thead><tbody id="rows"></tbody></table>
   </div>
-  <footer>每 2 秒同步一次。清理会移除已删除或无法匹配本机的旧记录。单条删除只移除该站点的面板记录；会话再次收到该站点响应后按请求历史轮数重新显示。</footer>
+  <footer>每 2 秒同步一次。清理会移除已删除或无法匹配本机的旧记录。单条删除只移除该站点的面板记录；会话再次收到该站点成功响应后按独立计数继续显示。</footer>
 </main>
 <script>
 (() => {
@@ -137,7 +137,7 @@
       fill.style.width = `${Math.min(100, session.rounds / session.limit * 100)}%`;
       bar.append(fill);
       count.append(digits, limit, bar);
-      const status = session.signalSent ? "已发出压缩信号" : session.rounds >= session.limit - 10 ? "接近阈值" : "未达阈值";
+      const status = session.estimated ? "旧版估算 · 待更新" : session.signalSent ? "已发出压缩信号" : session.rounds >= session.limit - 10 ? "接近阈值" : "未达阈值";
       const actions = cell("");
       const remove = document.createElement("button");
       remove.type = "button";

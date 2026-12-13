@@ -1,7 +1,7 @@
 {
   "name": "90-auto-compact",
-  "version": "0.3.2",
-  "description": "Signal native Codex auto-compaction every 90 response rounds across four API providers.",
+  "version": "0.4.0",
+  "description": "Count successful requests independently for four API sites and signal Codex compaction at 90.",
   "repository": {
     "type": "git",
     "url": "https://github.com/linxiazhixi/90-auto-compact.git"
@@ -38,15 +38,15 @@
   },
   "scripts": {
     "test": "node --test test/guard.test.js test/panel-boot.test.js test/dashboard-recovery.test.js",
-    "check": "node --check src/policy.js && node --check src/guard.middleware.js && node --check src/dashboard-host.js && npm test",
-    "test:panel": "bun test test/progress-store.bun.test.js test/dashboard-failure.bun.test.js",
+    "check": "node --check src/policy.js && node --check src/request-scope.js && node --check src/guard.middleware.js && node --check src/progress.hooks.js && node --check src/channel-counter.js && node --check src/dashboard-host.js && npm test",
+    "test:panel": "bun test test/progress-store.bun.test.js test/dashboard-failure.bun.test.js test/channel-counter.bun.test.js",
     "pack:check": "npm pack --dry-run --ignore-scripts"
   },
   "magpie": {
     "name": "90-auto-compact",
     "summary": {
-      "en": "Signal native Codex auto-compaction at 90 assistant/tool history rounds for four API providers.",
-      "zh": "四个 API 站点达到 90 个助手/工具历史轮次后发送 Codex 原生自动压缩信号。"
+      "en": "Independent per-site successful-request counters and native Codex compaction at 90.",
+      "zh": "四站独立累计成功请求，每站达到 90 次后发送 Codex 原生压缩信号。"
     },
     "middleware": "./src/guard.middleware.js",
     "hooks": "./src/progress.hooks.js",

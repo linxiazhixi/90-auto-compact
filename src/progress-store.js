@@ -20,15 +20,22 @@ function sessionId(value) {
 export function progressFromReply(reply, ctx) {
   if (ctx.success !== true || !["local", "magpie-key"].includes(ctx.origin)) return null;
   const progress = reply?.usage?.[PROGRESS_FIELD];
-  if (!progress || progress.version !== 1 || !Number.isSafeInteger(progress.rounds) ||
+  if (!progress || ![1, 2].includes(progress.version) || !Number.isSafeInteger(progress.rounds) ||
       progress.rounds < 1 || !Number.isSafeInteger(progress.limit) || progress.limit < 1) return null;
   if (progress.siteId !== undefined && !SITE_IDS.has(progress.siteId)) return null;
   const siteId = progress.siteId || "xingchi";
   const metadata = ctx.request?.client_metadata || {};
   const id = sessionId(ctx.session) || sessionId(metadata.thread_id) || sessionId(ctx.request?.prompt_cache_key);
   if (!id) return null;
+  if (progress.version === 2) {
+    if (typeof progress.windowId !== "string" || !progress.windowId ||
+        typeof progress.token !== "string" || !progress.token || !sessionId(progress.id)) return null;
+  }
   return {
-    id, siteId, rounds: progress.rounds, limit: progress.limit,
+    id: progress.version === 2 ? progress.id : id, siteId, rounds: progress.rounds, limit: progress.limit,
+    ...(progress.version === 2 ? {
+      version: 2, windowId: progress.windowId, token: progress.token,
+    } : {}),
     signalSent: progress.signalSent === true,
     updatedAt: Date.now(),
   };
@@ -199,7 +206,9 @@ export function createProgressStore({
         const old = rows.get(key);
         // Completion notifications can finish out of order. Their captured
         // observation time is set in onRequest, before any response arrives.
-        if (old && old.observedAt > progress.observedAt) return;
+        if (old?.version === 2 && normalized.version === 2 && old.windowId === normalized.windowId) {
+          if (old.rounds >= normalized.rounds) return;
+        } else if (old && old.observedAt > progress.observedAt) return;
         const next = new Map(rows);
         next.set(key, { ...old, ...normalized });
         if (next.size > 512) {
@@ -224,8 +233,8 @@ export function createProgressStore({
         }
         const sessions = [...rows.values()].filter((row) => row.bound)
           .sort((a, b) => b.updatedAt - a.updatedAt)
-          .map(({ id, siteId, title, rounds, limit, signalSent, updatedAt }) => ({
-            id, siteId, title, rounds, limit, signalSent, updatedAt,
+          .map(({ id, siteId, title, rounds, limit, signalSent, updatedAt, version }) => ({
+            id, siteId, title, rounds, limit, signalSent, updatedAt, estimated: version !== 2,
           }));
         return { sessions, warning, pending: rows.size - sessions.length, refreshedAt: Date.now() };
       });

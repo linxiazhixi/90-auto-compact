@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import { createProgressStore } from "./progress-store.js";
 import { API_SITES } from "./policy.js";
+import { createChannelCounter } from "./channel-counter.js";
 
 let active;
 
@@ -12,12 +13,13 @@ export function createDashboardHost(input = {}, options = {}, { retryDelayMs = 1
   const directory = input.directory || process.env.XDG_CONFIG_HOME && join(process.env.XDG_CONFIG_HOME, "magpie");
   if (!directory) throw new Error("Magpie did not provide a data directory");
   const store = createProgressStore({ dataDirectory: directory, codexHome });
+  const counter = createChannelCounter({ dataDirectory: directory });
   const token = randomBytes(32).toString("hex");
   const uiRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "ui");
   let retry;
   let closed = false;
   const host = {
-    store, server: null, error: null,
+    store, counter, server: null, error: null,
     close() {
       closed = true;
       clearTimeout(retry);

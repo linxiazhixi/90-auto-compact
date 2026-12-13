@@ -33,7 +33,7 @@ magpie plugin add github:linxiazhixi/90-auto-compact
 magpie plugin update
 ```
 
-检查插件详情应显示 `90-auto-compact`，中间件钩子包括 `onProvider`、`onEvent`、`onResponse`。若旧的 `magpie-xingchi-90-autocompact` 插件仍启用，请先确认新版正常，再停用旧条目以免重复信号。现有面板数据目录仍兼容沿用。
+检查插件详情应显示 `90-auto-compact`，中间件钩子包括 `onRequest`、`onProvider`、`onEvent`、`onResponse`。若旧的 `magpie-xingchi-90-autocompact` 插件仍启用，请先确认新版正常，再停用旧条目以免重复信号。现有面板数据目录仍兼容沿用。
 
 本地开发时可克隆仓库后使用项目目录安装：
 

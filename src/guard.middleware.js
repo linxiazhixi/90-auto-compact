@@ -1,62 +1,67 @@
-import { apiSite, compacting, compactionSignalTokens, historyReplies, matchesApi, optionsOf } from "./policy.js";
+import { apiSite, compacting, compactionSignalTokens, matchesApi, optionsOf } from "./policy.js";
+import { ROUND_MARKER, hasModelOutput, hasPendingToolCalls } from "./request-scope.js";
 
 export const events = ["response.completed"];
 
-function markFor(body, ctx, options) {
-  // Each provider attempt gets checked independently against the supported API sites.
+export function onRequest(body, ctx) {
+  ctx.state ||= {};
   ctx.state.contextGuard = undefined;
-  if (!matchesApi(body, ctx, options) || compacting(body, ctx, options)) return;
-  const requests = historyReplies(body) + 1;
-  const guard = { requests, trigger: requests >= options.roundLimit, siteId: apiSite(ctx.provider?.origin, options.apiUrls).id };
-  ctx.state.contextGuard = guard;
-  return guard;
+  ctx.state.roundMarker = undefined;
+  ctx.state.compacting = compacting(body, ctx, ctx.options);
+  const marker = body?.[ROUND_MARKER];
+  if (marker?.version === 2 && typeof marker.id === "string" && typeof marker.windowId === "string" &&
+      typeof marker.token === "string" && marker.counts && typeof marker.counts === "object") {
+    ctx.state.roundMarker = marker;
+  }
+  if (body && Object.prototype.hasOwnProperty.call(body, ROUND_MARKER)) {
+    const clean = { ...body };
+    delete clean[ROUND_MARKER];
+    return clean;
+  }
 }
 
-function hasPendingToolCalls(response) {
-  const output = Array.isArray(response?.output) ? response.output : [];
-  return output.some((item) => typeof item?.type === "string" &&
-    (item.type === "computer_call" || item.type.endsWith("_call")));
-}
-
-// Magpie selects the upstream provider before this hook and supplies its
-// origin in ctx.provider. Middleware state is request-local; round counts are
-// therefore derived from this session's Responses history.
+// onProvider is called for every fallback and exposes the actual upstream.
 export function onProvider(body, ctx) {
-  const guard = markFor(body, ctx, optionsOf(ctx.options));
-  if (guard) return body;
+  ctx.state.contextGuard = undefined;
+  const options = optionsOf(ctx.options);
+  if (ctx.state.compacting || !matchesApi(body, ctx, options) || compacting(body, ctx, options)) return;
+  const marker = ctx.state.roundMarker;
+  if (!marker) return;
+  const siteId = apiSite(ctx.provider?.origin, options.apiUrls).id;
+  const previous = marker.counts[siteId];
+  if (!Number.isSafeInteger(previous) || previous < 0) return;
+  ctx.state.contextGuard = {
+    siteId, id: marker.id, windowId: marker.windowId, token: marker.token,
+    requests: previous + 1, limit: options.roundLimit,
+  };
 }
 
 function annotate(response, ctx) {
   const guard = ctx.state.contextGuard;
+  if (!guard || response?.status !== "completed" || response.error || !hasModelOutput(response)) return;
+  const usage = response.usage || {};
   const signalTokens = compactionSignalTokens(ctx.options);
-  if (!guard || !signalTokens || response?.status !== "completed" || !response.usage) return;
-  response.usage.x_magpie_xingchi_progress = {
-    version: 1,
-    siteId: guard.siteId,
-    rounds: guard.requests,
-    limit: optionsOf(ctx.options).roundLimit,
-    signalSent: false,
+  const signalSent = Boolean(signalTokens && guard.requests >= guard.limit && !hasPendingToolCalls(response));
+  const progress = {
+    version: 2, siteId: guard.siteId, id: guard.id, windowId: guard.windowId, token: guard.token,
+    rounds: guard.requests, limit: guard.limit, signalSent,
   };
-  const actualTotal = response.usage.total_tokens;
-  if (!guard.trigger || !signalTokens || typeof actualTotal !== "number") return response;
-  // Codex can continue the same turn through several tool/model calls. Wait
-  // for the final response so the raised usage triggers compaction after the
-  // complete turn, rather than interrupting its pending tool sequence.
-  if (hasPendingToolCalls(response)) return response;
-  response.usage.x_magpie_xingchi_progress.signalSent = true;
-  if (actualTotal >= signalTokens) return response;
-  response.usage.total_tokens = signalTokens;
-  response.usage.x_magpie_context_guard = {
-    reason: "configured_api_round_limit",
-    requests: guard.requests,
-    actual_total_tokens: actualTotal,
-    compaction_signal_tokens: signalTokens
-  };
-  return response;
+  const actualTotal = usage.total_tokens;
+  const next = { ...response, usage: { ...usage, x_magpie_xingchi_progress: progress } };
+  if (signalSent && typeof actualTotal === "number") {
+    next.usage.total_tokens = Math.max(actualTotal, signalTokens);
+    next.usage.x_magpie_context_guard = {
+      reason: "configured_api_round_limit", requests: guard.requests,
+      actual_total_tokens: actualTotal, compaction_signal_tokens: signalTokens,
+    };
+  }
+  return next;
 }
 
 export function onEvent(event, ctx) {
-  if (event.type === "response.completed" && annotate(event.response, ctx)) return event;
+  if (event.type !== "response.completed") return;
+  const response = annotate(event.response, ctx);
+  if (response) return { ...event, response };
 }
 
 export function onResponse(response, ctx) {

@@ -62,6 +62,12 @@ def main():
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             captured.append(body)
             index = len(captured)
+            if body.get("client_metadata", {}).get("fixture_failure"):
+                self.send_response(499)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"error":{"code":"fixture_cancelled","message":"fixture cancellation"}}')
+                return
             reply = {
                 "id": f"resp_{index}",
                 "object": "response",
@@ -78,6 +84,8 @@ def main():
             }
             if body.get("client_metadata", {}).get("fixture_tool"):
                 reply["output"] = [{"type": "function_call", "call_id": "fixture-lookup", "name": "lookup", "arguments": "{}"}]
+            if body.get("client_metadata", {}).get("fixture_blank"):
+                reply["output"] = [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": " "}]}]
             self.send_response(200)
             if body.get("stream"):
                 self.send_header("Content-Type", "text/event-stream")
@@ -136,7 +144,7 @@ def main():
         cli("plugin", "add", installed)
         loaded = json.loads(cli("plugin", "list", "--json"))
         assert loaded["middleware"][installed]["failures"] == 0, loaded
-        assert loaded["middleware"][installed]["hooks"] == ["onProvider", "onEvent", "onResponse"]
+        assert loaded["middleware"][installed]["hooks"] == ["onRequest", "onProvider", "onEvent", "onResponse"]
         options = {
             # Override only the network origin. Enablement, capacity and limit
             # must come from the package/runtime defaults under test.
@@ -186,7 +194,8 @@ def main():
             raise RuntimeError("Isolated gateway did not start")
 
         def send(name, rounds, session, stream=False, model="primary/test-model",
-                 compact=False, expected=12, tool=False):
+                 compact=False, expected=12, tool=False, window="same-window", report_check=True,
+                 failure=False, blank=False):
             history = []
             for i in range(rounds - 1):
                 history.extend([
@@ -200,10 +209,14 @@ def main():
             body = {
                 "model": model, "stream": stream, "input": history,
                 "prompt_cache_key": session,
-                "client_metadata": {"x-codex-window-id": "same-window", "thread_id": session},
+                "client_metadata": {"x-codex-window-id": window, "thread_id": session},
             }
             if tool:
                 body["client_metadata"]["fixture_tool"] = True
+            if failure:
+                body["client_metadata"]["fixture_failure"] = True
+            if blank:
+                body["client_metadata"]["fixture_blank"] = True
             request = urllib.request.Request(
                 gateway_url + "/v1/responses",
                 data=json.dumps(body).encode(),
@@ -215,8 +228,15 @@ def main():
                 },
             )
             before = len(captured)
-            with http.open(request, timeout=20) as response:
-                raw = response.read().decode()
+            try:
+                with http.open(request, timeout=20) as response:
+                    raw = response.read().decode()
+            except urllib.error.HTTPError as error:
+                if not failure:
+                    raise
+                assert error.code >= 400
+                checks.append({"name": name, "status": error.code})
+                return
             if stream:
                 events = [json.loads(line[6:]) for line in raw.splitlines() if line.startswith("data: {")]
                 reply = next(e["response"] for e in events if e.get("type") == "response.completed")
@@ -227,14 +247,26 @@ def main():
             assert reply["usage"]["output_tokens"] == 2, name
             assert len(captured) == before + 1, (name, "unexpected upstream attempts")
             assert captured[-1]["input"] == history, (name, "history was modified")
-            assert captured[-1].get("client_metadata", {}).get("x-codex-window-id") == "same-window"
-            checks.append({"name": name, "rounds": rounds, "totalTokens": expected})
+            assert captured[-1].get("client_metadata", {}).get("x-codex-window-id") == window
+            assert "__magpie_90_auto_compact" not in captured[-1], "Private marker leaked to upstream"
+            if blank:
+                assert "x_magpie_xingchi_progress" not in reply["usage"]
+            elif not compact and not model.startswith("other/"):
+                assert reply["usage"]["x_magpie_xingchi_progress"]["rounds"] == rounds, (name, reply)
+            if report_check:
+                checks.append({"name": name, "rounds": rounds, "totalTokens": expected})
             return reply
 
-        send("Session A at 50", 50, "A")
-        send("Session B at 45", 45, "B")
-        send("Session A at 89", 89, "A")
-        send("Session A at 90 streaming", 90, "A", stream=True, expected=10000000)
+        for n in range(1, 51):
+            send("A-channel success", n, "A", report_check=n == 50)
+        send("Cancelled OmniAI request is not counted", 1, "A", model="omniai/test-model", failure=True)
+        send("Blank OmniAI response is not counted", 1, "A", model="omniai/test-model", blank=True)
+        for n in range(1, 31):
+            send("B-channel success", n, "A", model="omniai/test-model", report_check=n in (1, 30))
+        send("Switch back to A resumes at 51", 51, "A")
+        for n in range(52, 90):
+            send("A before boundary", n, "A", report_check=n == 89)
+        send("A at 90 streaming", 90, "A", stream=True, expected=10000000)
         # Exercise the real Bun completion hook and local dashboard service.
         panel_url = f"http://127.0.0.1:{panel_port}/"
         import re
@@ -272,31 +304,20 @@ def main():
             raise AssertionError(("Panel state did not converge", snapshot))
 
         snapshot = wait_panel(lambda s: len(s["sessions"]) == 2)
-        assert {s["id"]: s["rounds"] for s in snapshot["sessions"]} == {"A": 90, "B": 45}, snapshot
-        checks.append({"name": "Real completion hooks populate independent panel rows"})
-        send("Session B remains at 45", 45, "B")
-        send("Native compact excluded", 91, "A", compact=True)
-        send("First request after compact", 1, "A")
-        send("Second cycle at 89", 89, "A")
-        send("Second cycle at 90 JSON", 90, "A", expected=10000000)
-        send("Second recovery", 1, "A")
-        send("Unrelated API at 90", 90, "C", model="other/test-model")
-        wait_panel(lambda s: any(r["id"] == "A" and r["rounds"] == 1 for r in s["sessions"]))
-        catalog.execute("DELETE FROM threads WHERE id = 'B'")
-        catalog.commit()
-        snapshot = wait_panel(lambda s: all(r["id"] != "B" for r in s["sessions"]))
-        assert [s["id"] for s in snapshot["sessions"]] == ["A"], snapshot
-        checks.append({"name": "Deleted Codex catalog row disappears despite orphan rollout"})
-
-        for site_id in ["omniai", "apikey-casa", "chatflowsai"]:
-            for rounds, expected in [(89, 12), (90, 10000000)]:
-                reply = send(f"{site_id} at {rounds}", rounds, "A", model=f"{site_id}/test-model", expected=expected)
-                assert reply["usage"]["x_magpie_xingchi_progress"]["siteId"] == site_id, reply
+        assert {s["siteId"]: s["rounds"] for s in snapshot["sessions"]} == {"xingchi":90, "omniai":30}, snapshot
+        checks.append({"name": "Real native hooks populate per-site successful request counts"})
+        send("Compaction request excluded", 90, "A", compact=True)
+        send("New context resets", 1, "A", window="new-window")
+        send("Unrelated origin skipped", 1, "C", model="other/test-model")
+        for site_id in ["apikey-casa", "chatflowsai"]:
+            for n in range(1,90):
+                send(f"{site_id} success", n, "A", model=f"{site_id}/test-model", report_check=n in (1,89))
             send(f"{site_id} tool at 90 defers signal", 90, "A", model=f"{site_id}/test-model", tool=True)
             send(f"{site_id} final at 91 signals", 91, "A", model=f"{site_id}/test-model", expected=10000000)
-        snapshot = wait_panel(lambda s: len(s["sessions"]) == 4)
+        snapshot = wait_panel(lambda s: len(s["sessions"]) == 4 and
+                              any(r["siteId"] == "chatflowsai" and r["rounds"] == 91 for r in s["sessions"]))
         assert {s["siteId"]: s["rounds"] for s in snapshot["sessions"]} == {
-            "xingchi": 1, "omniai": 91, "apikey-casa": 91, "chatflowsai": 91,
+            "xingchi":1, "omniai":30, "apikey-casa":91, "chatflowsai":91,
         }, snapshot
         checks.append({"name": "Four independent site rows for the same conversation"})
 
@@ -308,10 +329,14 @@ def main():
 
         assert mutate_panel("api/sessions/omniai/A", "DELETE") == {"removed": 1}
         wait_panel(lambda s: len(s["sessions"]) == 3)
-        send("Removed OmniAI row returns at current history", 45, "A", model="omniai/test-model")
-        snapshot = wait_panel(lambda s: len(s["sessions"]) == 4)
-        assert next(s["rounds"] for s in snapshot["sessions"] if s["siteId"] == "omniai") == 45
-        send("Unknown local session stays pending", 5, "unknown-fixture")
+        send("Removed OmniAI row resumes at 31", 31, "A", model="omniai/test-model")
+        snapshot = wait_panel(lambda s: len(s["sessions"]) == 4 and
+                              any(r["siteId"] == "omniai" and r["rounds"] == 31 for r in s["sessions"]))
+        assert next(s["rounds"] for s in snapshot["sessions"] if s["siteId"] == "omniai") == 31
+        for n in range(32, 90):
+            send("OmniAI approaches its own threshold", n, "A", model="omniai/test-model", report_check=n == 89)
+        send("OmniAI signals at its own 90", 90, "A", model="omniai/test-model", expected=10000000)
+        send("Unknown local session stays pending", 1, "unknown-fixture")
         wait_panel(lambda s: s["pending"] == 1)
         assert mutate_panel("api/sessions/cleanup", "POST") == {"removed": 1}
         snapshot = wait_panel(lambda s: s["pending"] == 0)

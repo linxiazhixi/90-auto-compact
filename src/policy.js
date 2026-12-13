@@ -66,7 +66,8 @@ export function apiSite(url, apiUrls = DEFAULTS.apiUrls) {
   const origin = apiOrigin(url);
   if (!origin) return null;
   const index = apiUrls.findIndex((candidate) => apiOrigin(candidate) === origin);
-  return index < 0 ? null : API_SITES[index] || null;
+  if (index < 0) return null;
+  return API_SITES.find(site => apiOrigin(site.url) === origin) || API_SITES[index] || null;
 }
 
 export function matchesApi(body, ctx, rawOptions) {
@@ -98,23 +99,6 @@ export function compacting(body, ctx, rawOptions) {
     return textParts(items[i].content).some((part) => part.text.trimStart().startsWith(options.compactionPrompt));
   }
   return false;
-}
-
-export function historyReplies(body) {
-  const items = Array.isArray(body.input) ? body.input : [];
-  let count = 0;
-  let reasoningOnly = 0;
-  for (const item of items) {
-    const kind = item?.type || "message";
-    if (kind === "reasoning") { reasoningOnly++; continue; }
-    if ((kind === "message" && item.role === "assistant") || /_call$/.test(kind) || kind === "computer_call") {
-      count++;
-      reasoningOnly = 0;
-    } else if (item?.role || /_output$/.test(kind)) {
-      if (reasoningOnly) { count += reasoningOnly; reasoningOnly = 0; }
-    }
-  }
-  return count + reasoningOnly;
 }
 
 export function compactionSignalTokens(rawOptions) {

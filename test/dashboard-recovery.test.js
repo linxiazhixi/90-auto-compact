@@ -118,6 +118,14 @@ test("ordinary forbidden response does not renew credentials", async () => {
   assert.equal(result.nodes.get("notice").hidden, false);
 });
 
+test("legacy history estimates are labelled until a verified site count arrives", async () => {
+  const result = await boot([Response.json({
+    sessions: [{ id:"legacy", siteId:"omniai", rounds:5, limit:90, estimated:true, updatedAt:Date.now() }],
+    pending:0, refreshedAt:Date.now(),
+  })]);
+  assert.equal(result.nodes.get("rows").children[0].children[3].textContent, "旧版估算 · 待更新");
+});
+
 test("service unavailability preserves the page and reports a recoverable error", async () => {
   const result = await boot([new TypeError("connection refused")]);
   assert.equal(result.calls.length, 1);

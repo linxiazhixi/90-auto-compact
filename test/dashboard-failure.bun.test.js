@@ -6,7 +6,8 @@ import { Database } from "bun:sqlite";
 import { mkdir, writeFile } from "node:fs/promises";
 import plugin from "../src/plugin-host.js";
 import { dashboardHost, createDashboardHost } from "../src/dashboard-host.js";
-import { onProvider, onEvent } from "../src/guard.middleware.js";
+import { onRequest, onProvider, onEvent } from "../src/guard.middleware.js";
+import { ROUND_MARKER } from "../src/request-scope.js";
 
 test("occupied dashboard port leaves plugin startup and compaction guard working", async () => {
   const directory = await mkdtemp(join(tmpdir(), "xingchi-port-conflict-"));
@@ -19,11 +20,16 @@ test("occupied dashboard port leaves plugin startup and compaction guard working
     expect(typeof host.store.record).toBe("function");
     const ctx = { agent: "codex", protocol: "responses", path: "/v1/responses",
       provider: { origin: "https://api.xingchiapi.com" }, state: {}, options: {} };
-    onProvider({ input: Array.from({ length: 89 }, () => ({ role: "assistant", content: "OK" })) }, ctx);
+    const body = onRequest({ input: [], [ROUND_MARKER]: {
+      version: 2, id: "port-conflict-session", windowId: "w", token: "fixture",
+      counts: { xingchi: 89 },
+    } }, ctx);
+    onProvider(body, ctx);
     const event = { type: "response.completed", response: { status: "completed",
       usage: { input_tokens: 10, output_tokens: 2, total_tokens: 12 } } };
-    expect(onEvent(event, ctx).response.usage.total_tokens).toBe(10000000);
-    expect(event.response.usage.x_magpie_xingchi_progress.limit).toBe(90);
+    const result = onEvent(event, ctx);
+    expect(result.response.usage.total_tokens).toBe(10000000);
+    expect(result.response.usage.x_magpie_xingchi_progress.limit).toBe(90);
   } finally {
     dashboardHost().close();
     occupied.stop(true);

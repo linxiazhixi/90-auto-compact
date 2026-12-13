@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0
+
+- Replace full-history inference with persistent successful-request counters isolated by API site, Codex thread and context window. A=50 → B=1…30 → A=51.
+- Exclude failures, cancellation, blank replies and duplicate completion notifications; count each successful tool/model request once.
+- Add native-hook-to-middleware private markers, removed before upstream transmission; keep the 90-round / 10,000,000-token signal and tool-chain deferral.
+- Persist counters separately from deletable panel rows with transactional SQLite concurrency and restart recovery. Legacy history-derived values do not seed the new ledger.
+- Update the panel wording and add native-hook and isolated gateway regression coverage.
+
 ## 0.3.2
 
 - Rename the GitHub repository to `90-auto-compact` and align public installation instructions.
