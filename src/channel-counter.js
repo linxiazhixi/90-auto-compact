@@ -38,15 +38,18 @@ export function createChannelCounter({ dataDirectory }) {
     },
     async complete(progress) {
       const { id, windowId, siteId, token } = progress;
+      const increment = progress.increment === undefined ? 1 : progress.increment;
       if (!id || !windowId || !sites.has(siteId) || typeof token !== "string" || !token) {
         throw new Error("Invalid successful request identity");
       }
+      if (!Number.isSafeInteger(increment) || increment < 1) throw new Error("Invalid round increment");
       const db = await database();
       const result = db.transaction(() => {
         const duplicate = db.query("SELECT rounds FROM completions WHERE token=?").get(token);
         if (duplicate) return { rounds: duplicate.rounds, duplicate: true };
-        db.query(`INSERT INTO counts (id,window_id,site_id,rounds) VALUES (?,?,?,1)
-          ON CONFLICT(id,window_id,site_id) DO UPDATE SET rounds=rounds+1`).run(id, windowId, siteId);
+        db.query(`INSERT INTO counts (id,window_id,site_id,rounds) VALUES (?,?,?,?)
+          ON CONFLICT(id,window_id,site_id) DO UPDATE SET rounds=rounds+excluded.rounds`)
+          .run(id, windowId, siteId, increment);
         const { rounds } = db.query("SELECT rounds FROM counts WHERE id=? AND window_id=? AND site_id=?")
           .get(id, windowId, siteId);
         db.query("INSERT INTO completions VALUES (?,?,?,?,?)").run(token, id, windowId, siteId, rounds);

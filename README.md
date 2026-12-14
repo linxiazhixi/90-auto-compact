@@ -1,6 +1,6 @@
 # Magpie 90-auto-compact
 
-Signal native Codex compaction after 90 successful model requests per API site in each context window for Xingchi, OmniAI, APIKey Casa, or ChatflowsAI. Xingchi's origin is `https://api.xingchiapi.com` with no `/v1` suffix. Compaction requests are excluded from the count. After compaction, the new context window starts a fresh cycle.
+Signal native Codex compaction after 90 combined tool-call and text-answer rounds per API site in each context window for Xingchi, OmniAI, APIKey Casa, or ChatflowsAI. Xingchi's origin is `https://api.xingchiapi.com` with no `/v1` suffix. Compaction requests are excluded from the count. After compaction, the new context window starts a fresh cycle.
 
 The plugin matches these API origins: `https://api.xingchiapi.com`, `https://sub.omniai.cc`, `https://apikey.casa`, and `https://ai.chatflowsai.com`. The default is enabled, with a 90-round limit. At the threshold it reports `usage.total_tokens = 10000000` to signal native Codex compaction; that value does not represent a 10-million-token prompt or request body. Codex performs native compaction at its next turn boundary, subject to its own settings and provider behavior.
 
@@ -42,23 +42,25 @@ Disable the older `magpie-save-xingchi-100` plugin if it is also enabled, to avo
 
 ## Counting and validation
 
-The native request hook loads four separate counters for the current Codex thread and context window. The response middleware selects the actual final provider and uses that site's counter. Only successful, completed, nonblank model responses are committed; failed or cancelled attempts consume no round. Repeated completion delivery is deduplicated. Multiple assistant messages, reasoning items, or parallel calls within one response count as one request. A successful tool-call response and the subsequent successful model request each count once.
+The native request hook loads separate counters for the current thread/window; response middleware chooses the final actual site. Each tool call in a successful response contributes one round; a nonblank text answer contributes one additional round. Three tool calls plus one answer is four rounds, whether emitted together or across successive responses. A plain answer is one round. Multiple text messages in the same response count as one answer; explicit commentary is not a final answer.
 
-For example: site A reaches 50, the first successful request to B is B's round 1, B reaches 30, and returning to A gives A's round 51. Switching API keys or model names at the same site preserves the site's count. A new Codex context window after compaction resets the counters for that window.
+Failed/cancelled API requests, blank output, failed/cancelled/incomplete/error call items, duplicate call IDs in the same output, and duplicate completion delivery do not advance the count. The observable event is a successfully returned API tool-call item. Client-side tool execution can return arbitrary content without a standard success flag; this does not guarantee detection of every client tool execution failure.
+
+For example: site A reaches 50, the first plain answer from B is B's round 1, B reaches 30, and one plain answer after returning to A gives A's round 51. Switching API keys or model names at the same site preserves the site's count. A new Codex context window after compaction resets the counters for that window.
 
 Version 0.4.0 starts a new verified counting ledger. Older history-derived panel values cannot establish which site produced each reply and are not imported into the ledger. They are replaced when the next matched request completes. Requests before this version cannot be reconstructed reliably from conversation history alone. Missing stable thread/window metadata disables counting instead of guessing from the full history.
 
 ## Session progress panel
 
-The API session panel shows each local Codex session's site, title, ID, latest successful-request count, limit, signal state and response time. Four site filters show the corresponding session counts; if one conversation uses multiple sites, each site has a separate row. The view refreshes every two seconds and supports search.
+The API session panel shows each local Codex session's site, title, ID, latest combined round count, limit, signal state and response time. Four site filters show the corresponding session counts; if one conversation uses multiple sites, each site has a separate row. The view refreshes every two seconds and supports search.
 
 Only successful matched local requests observed after installation are recorded. The panel associates them with the read-only Codex catalog (`$CODEX_HOME/state_*.sqlite`), rollout files under `sessions` and `archived_sessions`, and Magpie's session trash manifests. Catalog deletion or moving a session to Magpie's trash removes its row at the next synchronization. Archiving preserves it. Read errors retain existing rows with a warning. Unknown session identities remain pending until a local session can be matched. Remote/WSL session stores require an instance in the corresponding environment.
 
 The **Clean deleted sessions** button beside Refresh removes deleted and unmatched local panel records, including stale pending records. Active and archived sessions remain. Scan or save failures preserve records. Each row's **Delete** button removes only that site's panel metadata, leaving the Codex conversation and compaction calculation intact. A later successful response to that site restores the row using the persistent independent counter for that site.
 
-After early compaction, the next completed Xingchi response updates the displayed successful-request count for the new window. “Signal sent” reports the plugin's signal, not confirmed client compaction.
+After early compaction, the next completed Xingchi response updates the displayed round count for the new window. “Signal sent” reports the plugin's signal, not confirmed client compaction.
 
-The guard counts successful model requests separately for each site. If round 90 is a tool call, the plugin waits for the call sequence to finish and signals on the final response, even if that is round 91 or later. It differs from user-message count and does not establish a universal Xingchi limit.
+The guard sums tool calls and text answers separately for each site. If round 90 is a tool call, the plugin waits for the call sequence to finish and signals on the final response, even if that is round 91 or later. It differs from user-message count and does not establish a universal Xingchi limit.
 
 Run local checks with:
 
@@ -95,3 +97,5 @@ The GitHub repository and Magpie plugin are both named `90-auto-compact`. See th
 Adapted from [Moonofweisheng/magpie-save-xingchi-100](https://github.com/Moonofweisheng/magpie-save-xingchi-100) under MIT. Middleware follows the [Magpie plugin documentation](https://usemagpie.ai/docs/zh/plugins), using synchronous response middleware, request-local `ctx.state`, and asynchronous native hooks for durable counters.
 
 The older `magpie-xingchi-90-autocompact` installation remains separate after the repository rename. Install and verify `90-auto-compact`, then disable the old plugin to prevent duplicate signals.
+
+v0.4.1 preserves the v0.4.0 ledger and uses weighted tool/text increments for new responses. Prior multi-tool responses cannot be retrospectively recovered from the old aggregate count.

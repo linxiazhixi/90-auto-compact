@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.1
+
+- Add each successful API tool-call item and one text answer separately: three calls plus one answer = four rounds.
+- Keep per-site/window isolation, response deduplication, weighted atomic commits and final-response compaction deferral.
+- Exclude explicit failed/cancelled tool items and commentary; document the client-side execution visibility limit.
+- Preserve the existing ledger, applying weighted increments to new responses only.
+
 ## 0.4.0
 
 - Replace full-history inference with persistent successful-request counters isolated by API site, Codex thread and context window. A=50 → B=1…30 → A=51.

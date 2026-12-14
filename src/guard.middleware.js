@@ -1,5 +1,5 @@
 import { apiSite, compacting, compactionSignalTokens, matchesApi, optionsOf } from "./policy.js";
-import { ROUND_MARKER, hasModelOutput, hasPendingToolCalls } from "./request-scope.js";
+import { ROUND_MARKER, responseRounds, hasPendingToolCalls } from "./request-scope.js";
 
 export const events = ["response.completed"];
 
@@ -38,20 +38,22 @@ export function onProvider(body, ctx) {
 
 function annotate(response, ctx) {
   const guard = ctx.state.contextGuard;
-  if (!guard || response?.status !== "completed" || response.error || !hasModelOutput(response)) return;
+  const increment = responseRounds(response);
+  if (!guard || increment < 1) return;
+  const rounds = guard.requests - 1 + increment;
   const usage = response.usage || {};
   const signalTokens = compactionSignalTokens(ctx.options);
-  const signalSent = Boolean(signalTokens && guard.requests >= guard.limit && !hasPendingToolCalls(response));
+  const signalSent = Boolean(signalTokens && rounds >= guard.limit && !hasPendingToolCalls(response));
   const progress = {
     version: 2, siteId: guard.siteId, id: guard.id, windowId: guard.windowId, token: guard.token,
-    rounds: guard.requests, limit: guard.limit, signalSent,
+    rounds, increment, limit: guard.limit, signalSent,
   };
   const actualTotal = usage.total_tokens;
   const next = { ...response, usage: { ...usage, x_magpie_xingchi_progress: progress } };
   if (signalSent && typeof actualTotal === "number") {
     next.usage.total_tokens = Math.max(actualTotal, signalTokens);
     next.usage.x_magpie_context_guard = {
-      reason: "configured_api_round_limit", requests: guard.requests,
+      reason: "configured_api_round_limit", requests: rounds,
       actual_total_tokens: actualTotal, compaction_signal_tokens: signalTokens,
     };
   }

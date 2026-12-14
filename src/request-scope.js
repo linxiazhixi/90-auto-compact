@@ -39,6 +39,32 @@ export function hasModelOutput(response) {
   });
 }
 
+export function responseRounds(response) {
+  if (response?.status !== "completed" || response.error) return 0;
+  if (!Array.isArray(response.output)) return 1;
+  const calls = response.output.filter(item =>
+    typeof item?.type === "string" && item.type.endsWith("_call"));
+  const seen = new Set();
+  let count = 0;
+  for (const call of calls) {
+    if (call.error || ["failed", "cancelled", "canceled", "incomplete"].includes(call.status)) continue;
+    const id = call.call_id || call.id;
+    if (id && seen.has(id)) continue;
+    if (id) seen.add(id);
+    count++;
+  }
+  const answer = response.output.some(item => {
+    if (item?.role !== "assistant" || item.phase === "commentary" ||
+        item.error || ["failed", "cancelled", "canceled", "incomplete"].includes(item.status)) return false;
+    if (typeof item.content === "string") return Boolean(item.content.trim());
+    return Array.isArray(item.content) && item.content.some(part =>
+      typeof part?.text === "string" && Boolean(part.text.trim()));
+  });
+  // Tool calls and the final text answer are additive: three calls plus one
+  // answer contributes four. Explicit commentary is not a final answer.
+  return count + (answer ? 1 : 0);
+}
+
 export function hasPendingToolCalls(response) {
   return Array.isArray(response?.output) && response.output.some(item =>
     typeof item?.type === "string" &&

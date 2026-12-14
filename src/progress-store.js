@@ -30,11 +30,14 @@ export function progressFromReply(reply, ctx) {
   if (progress.version === 2) {
     if (typeof progress.windowId !== "string" || !progress.windowId ||
         typeof progress.token !== "string" || !progress.token || !sessionId(progress.id)) return null;
+    if (progress.increment !== undefined &&
+        (!Number.isSafeInteger(progress.increment) || progress.increment < 1)) return null;
   }
   return {
     id: progress.version === 2 ? progress.id : id, siteId, rounds: progress.rounds, limit: progress.limit,
     ...(progress.version === 2 ? {
       version: 2, windowId: progress.windowId, token: progress.token,
+      increment: progress.increment || 1,
     } : {}),
     signalSent: progress.signalSent === true,
     updatedAt: Date.now(),

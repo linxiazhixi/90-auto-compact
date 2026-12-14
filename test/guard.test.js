@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { API_SITES, apiOrigin, apiSite, compacting, compactionSignalTokens, COMPACTION_SIGNAL_TOKENS, matchesApi, optionsOf } from "../src/policy.js";
 import { onRequest, onProvider, onEvent as completedEvent, onResponse } from "../src/guard.middleware.js";
-import { ROUND_MARKER, requestScope } from "../src/request-scope.js";
+import { ROUND_MARKER, requestScope, responseRounds } from "../src/request-scope.js";
 
 const options = optionsOf({ roundLimit: 90 });
 function ctx(extra = {}) {
@@ -131,4 +131,39 @@ test("canonical thread/window metadata isolates scope and excludes memory/prewar
     assert.equal(requestScope({...request(),metadata:{request_kind}}),null);
   }
   assert.equal(requestScope({prompt_cache_key:"id"}),null);
+});
+
+test("three tools plus a text answer add four rounds on all sites",()=>{
+  for(const site of API_SITES){
+    const c=prepare(request(),{[site.id]:89},ctx({provider:{origin:site.url}}));
+    const event=completed([
+      {role:"assistant",phase:"final_answer",content:"Here is the answer"},
+      ...["a","b","c"].map(call_id=>({type:"function_call",call_id,status:"completed"})),
+    ]);
+    const out=completedEvent(event,c).response;
+    assert.equal(out.usage.x_magpie_xingchi_progress.rounds,93);
+    assert.equal(out.usage.x_magpie_xingchi_progress.increment,4);
+    assert.equal(out.usage.total_tokens,12,"tool chain defers the signal");
+    const final=prepare(request(),{[site.id]:93},ctx({provider:{origin:site.url}}));
+    assert.equal(completedEvent(completed(),final).response.usage.total_tokens,10000000);
+    assert.equal(onResponse(event.response,{...c,status:200}).usage.x_magpie_xingchi_progress.increment,4);
+  }
+});
+
+test("tool weights ignore failed/cancelled/duplicate call items and reasoning",()=>{
+  const output=[
+    {type:"function_call",call_id:"a"},
+    {type:"function_call",call_id:"a"},
+    {type:"custom_tool_call",call_id:"b"},
+    {type:"function_call",call_id:"failed",status:"failed"},
+    {type:"function_call",call_id:"cancelled",status:"cancelled"},
+    {type:"function_call",call_id:"error",error:{message:"failed"}},
+    {type:"reasoning"},
+    {role:"assistant",phase:"commentary",content:"Tools in progress"},
+  ];
+  assert.equal(responseRounds(completed(output).response),2);
+  assert.equal(responseRounds(completed([{type:"function_call",status:"failed"}]).response),0);
+  assert.equal(responseRounds(completed([
+    {role:"assistant",content:"first message"},{role:"assistant",content:"second message"},
+  ]).response),1);
 });

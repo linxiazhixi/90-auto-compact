@@ -83,7 +83,12 @@ def main():
                 "usage": {"input_tokens": 10, "output_tokens": 2, "total_tokens": 12},
             }
             if body.get("client_metadata", {}).get("fixture_tool"):
-                reply["output"] = [{"type": "function_call", "call_id": "fixture-lookup", "name": "lookup", "arguments": "{}"}]
+                tool_count = body["client_metadata"]["fixture_tool"]
+                reply["output"] = [{"type": "function_call", "call_id": f"fixture-lookup-{n}",
+                                    "name": "lookup", "arguments": "{}"} for n in range(int(tool_count))]
+                if body["client_metadata"].get("fixture_answer"):
+                    reply["output"].append({"type":"message", "role":"assistant", "phase":"final_answer",
+                                            "content":[{"type":"output_text", "text":"Final answer"}]})
             if body.get("client_metadata", {}).get("fixture_blank"):
                 reply["output"] = [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": " "}]}]
             self.send_response(200)
@@ -195,7 +200,7 @@ def main():
 
         def send(name, rounds, session, stream=False, model="primary/test-model",
                  compact=False, expected=12, tool=False, window="same-window", report_check=True,
-                 failure=False, blank=False):
+                 failure=False, blank=False, answer=False):
             history = []
             for i in range(rounds - 1):
                 history.extend([
@@ -212,7 +217,9 @@ def main():
                 "client_metadata": {"x-codex-window-id": window, "thread_id": session},
             }
             if tool:
-                body["client_metadata"]["fixture_tool"] = True
+                body["client_metadata"]["fixture_tool"] = int(tool)
+            if answer:
+                body["client_metadata"]["fixture_answer"] = True
             if failure:
                 body["client_metadata"]["fixture_failure"] = True
             if blank:
@@ -321,6 +328,17 @@ def main():
         }, snapshot
         checks.append({"name": "Four independent site rows for the same conversation"})
 
+        for provider in ["primary", "omniai", "apikey-casa", "chatflowsai"]:
+            window = f"weighted-{provider}"
+            model = f"{provider}/test-model"
+            send(f"{provider}: three tool calls add three", 3, "A", model=model, tool=3, window=window, stream=True)
+            send(f"{provider}: final text adds one, total four", 4, "A", model=model, window=window)
+            send(f"{provider}: combined three calls plus answer add four", 8, "A",
+                 model=model, tool=3, answer=True, window=window)
+        # Return the panel to the original windows before its remaining actions.
+        send("Return Xingchi to its prior window", 2, "A", window="new-window")
+        send("Return OmniAI to its prior window", 31, "A", model="omniai/test-model")
+
         def mutate_panel(path, method):
             request = urllib.request.Request(panel_url + path, method=method,
                 headers={"Authorization": f"Bearer {token}"})
@@ -329,11 +347,11 @@ def main():
 
         assert mutate_panel("api/sessions/omniai/A", "DELETE") == {"removed": 1}
         wait_panel(lambda s: len(s["sessions"]) == 3)
-        send("Removed OmniAI row resumes at 31", 31, "A", model="omniai/test-model")
+        send("Removed OmniAI row resumes at 32", 32, "A", model="omniai/test-model")
         snapshot = wait_panel(lambda s: len(s["sessions"]) == 4 and
-                              any(r["siteId"] == "omniai" and r["rounds"] == 31 for r in s["sessions"]))
-        assert next(s["rounds"] for s in snapshot["sessions"] if s["siteId"] == "omniai") == 31
-        for n in range(32, 90):
+                              any(r["siteId"] == "omniai" and r["rounds"] == 32 for r in s["sessions"]))
+        assert next(s["rounds"] for s in snapshot["sessions"] if s["siteId"] == "omniai") == 32
+        for n in range(33, 90):
             send("OmniAI approaches its own threshold", n, "A", model="omniai/test-model", report_check=n == 89)
         send("OmniAI signals at its own 90", 90, "A", model="omniai/test-model", expected=10000000)
         send("Unknown local session stays pending", 1, "unknown-fixture")

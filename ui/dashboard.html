@@ -51,7 +51,7 @@
 <body>
 <main>
   <header>
-    <div><h1>API 会话轮次</h1><p class="intro">四个 API 站点分别按每会话 90 轮触发压缩</p></div>
+    <div><h1>API 会话轮次</h1><p class="intro">四站独立计数：每个工具调用 +1，文字回答 +1，90 轮触发压缩</p></div>
     <div class="header-actions">
       <button id="cleanup" type="button" title="清理已删除或无法匹配本机会话的旧记录">清理已删除会话</button>
       <button id="refresh" type="button">刷新</button>
@@ -72,7 +72,7 @@
   <p id="result" role="status" hidden></p>
   <div id="empty" hidden><strong>暂无 API 会话记录</strong><span>四个 API 站点的请求成功返回且匹配本机会话后，会显示在这里。</span></div>
   <div class="table" id="table" hidden>
-    <table><thead><tr><th>API 站点</th><th>会话</th><th>本站成功请求数</th><th>最近状态</th><th>最近响应</th><th aria-label="操作"></th></tr></thead><tbody id="rows"></tbody></table>
+    <table><thead><tr><th>API 站点</th><th>会话</th><th>本站累计轮数</th><th>最近状态</th><th>最近响应</th><th aria-label="操作"></th></tr></thead><tbody id="rows"></tbody></table>
   </div>
   <footer>每 2 秒同步一次。清理会移除已删除或无法匹配本机的旧记录。单条删除只移除该站点的面板记录；会话再次收到该站点成功响应后按独立计数继续显示。</footer>
 </main>

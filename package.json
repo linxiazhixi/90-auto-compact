@@ -1,7 +1,7 @@
 {
   "name": "90-auto-compact",
-  "version": "0.4.0",
-  "description": "Count successful requests independently for four API sites and signal Codex compaction at 90.",
+  "version": "0.4.1",
+  "description": "Count tool calls plus text answers independently for four API sites and signal compaction at 90.",
   "repository": {
     "type": "git",
     "url": "https://github.com/linxiazhixi/90-auto-compact.git"
@@ -45,8 +45,8 @@
   "magpie": {
     "name": "90-auto-compact",
     "summary": {
-      "en": "Independent per-site successful-request counters and native Codex compaction at 90.",
-      "zh": "四站独立累计成功请求，每站达到 90 次后发送 Codex 原生压缩信号。"
+      "en": "Per-site tool-call plus text-answer rounds; native compaction signal at 90.",
+      "zh": "四站独立计数：每个工具调用一轮，文字回答再加一轮，90 轮发送压缩信号。"
     },
     "middleware": "./src/guard.middleware.js",
     "hooks": "./src/progress.hooks.js",

@@ -31,8 +31,10 @@ Generated evidence stays under the ignored `evidence/` directory. The test uses 
 
 ## Scope and migration
 
-A round is one successful completed model request, including a successful response that asks for tools. Parallel tools or several assistant messages within one response do not count repeatedly. Actual tool-follow-up model requests count individually. Failed/cancelled or blank responses do not commit; repeated completion notifications are deduplicated.
+Each returned tool-call item contributes one round, and a text answer contributes another one: three tools followed by an answer is four rounds. The same combined output also contributes four. Explicit commentary does not add a final-answer round. Failed/cancelled API replies and explicit failed/cancelled/error call items do not count; duplicate delivery is deduplicated. This counts API-visible tool calls, not guaranteed client-side execution success.
 
 Counters are stored separately from panel metadata in `<Magpie data>/90-auto-compact/channel-counts.sqlite`. A stable Codex thread and context-window ID are required. Existing v0.3 history-derived panel values cannot be separated reliably by provider and are not imported into this new ledger. Counting begins with requests observed by v0.4; the next successful response replaces the old panel value. No conversation bodies or API keys are stored.
 
 Magpie delivers completion callbacks asynchronously on a best-effort basis. The native hook briefly waits for a preceding same-window callback before preparing a sequential request. SQLite commits preserve correct durable counts and duplicate handling across host instances; abrupt shutdown before a completion callback can lose that uncommitted observation. At the boundary the middleware sends a usage signal, not a direct `/compact` command or a confirmed compaction result. Codex decides when to compact according to its own settings.
+
+Weighted tests cover all four sites, tool-only and combined output, JSON and streaming, duplicate call IDs, failed call items, three tools plus one answer, and 89 + 3 tools followed by a final answer. v0.4.1 preserves existing aggregate counts without retrospective reconstruction.
